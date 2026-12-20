@@ -200,6 +200,9 @@ struct Call {
     std::optional<std::vector<std::string>> reachable_tools;
     std::function<bool()> cancelled;            // may be empty
     std::stop_token       stop;                 // the same cancel, as an event
+    // The user stopped waiting on this call (cap::Request::background): a
+    // tool that can carry on alone moves itself to the background.
+    std::stop_token       background;
     // Live output for the host to show while the call runs; may be empty.
     std::function<void(std::string_view)> progress;
     // The host's per-call data (cap::Request::host), handed back to the
@@ -212,6 +215,7 @@ struct Call {
     std::filesystem::path              scope_project;
 
     [[nodiscard]] bool cancel_requested() const { return cancelled && cancelled(); }
+    [[nodiscard]] bool background_requested() const { return background.stop_requested(); }
 
     // The host's filesystem. Every file a tool touches goes through it.
     [[nodiscard]] FileSystem& fs() const noexcept { return *files; }

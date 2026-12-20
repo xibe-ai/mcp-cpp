@@ -100,6 +100,10 @@ struct Request {
     // The same cancel as an event, when the caller has one. Lets a provider
     // react the moment it fires instead of polling `cancelled`.
     std::stop_token stop = {};
+    // The user asked to stop WAITING on this call, not to stop it: a tool
+    // that can keep going on its own (a shell still running) hands itself
+    // to a background session and returns now. Tools that can't ignore it.
+    std::stop_token background = {};
     // Whose context the call serves (a conversation, a subagent run). A
     // provider that remembers what it has shown someone keys on this.
     std::string reader = {};

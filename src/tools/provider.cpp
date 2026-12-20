@@ -129,6 +129,7 @@ make_provider(HostServices svc, ToolsetConfig cfg, std::string origin) {
                 call.reachable_tools = req.reachable_tools;
                 call.cancelled = req.cancelled;
                 call.stop      = req.stop;
+                call.background = req.background;
                 call.progress  = req.progress;
                 call.host      = req.host;
                 call.scope_workspace = req.scope_workspace;

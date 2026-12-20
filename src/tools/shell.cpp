@@ -444,6 +444,7 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
     // to the blocking run when the host can't start sessions.
     tools::ExecResult res;
     std::optional<StartedProc> bg;   // set: still running, now a session
+    bool moved_by_user = false;      // bg because the user asked, not the clock
     bool ran = false;
     if (!a.kill_on_timeout) {
         ExecRequest sreq = ereq;
@@ -497,6 +498,15 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
                 if (exec.call().cancel_requested()) {
                     st->session->stop();
                     res.outcome = Cancelled{};
+                    break;
+                }
+                // The user stopped waiting (Call::background): the same
+                // hand-off the deadline makes, just sooner. The session keeps
+                // the child, its log and its end report; only this call ends.
+                if (exec.call().background_requested()) {
+                    res.outcome = TimedOut{TimedOut::budget::wall};
+                    moved_by_user = true;
+                    bg = std::move(*st);
                     break;
                 }
                 const bool wall = rd.uptime >= budget;
@@ -637,7 +647,21 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
     };
 
     std::ostringstream out;
-    if (r.timed_out && bg) {
+    if (r.timed_out && bg && moved_by_user) {
+        // Said plainly, so the model neither waits on it nor starts it
+        // again: the user wants the conversation back, and the job is fine.
+        const auto secs = elapsed_ms / 1000;
+        if (r.output.empty())
+            out << "Command \"" << a.command << "\" produced no output yet.";
+        else
+            out << "Output so far:\n\n" << fence(r.output);
+        out << "\n\n[the user moved this to the background after " << secs
+            << "s so the conversation can go on. It is still running as background "
+               "session " << bg->id << ". You will be told when it ends, so don't wait "
+               "or poll for it; carry on with what the user asks. Check it with "
+               "process_poll id=" << bg->id << ", stop it with process_stop."
+            << (bg->log.empty() ? std::string{} : " Full log: " + bg->log) << "]";
+    } else if (r.timed_out && bg) {
         if (r.output.empty())
             out << "Command \"" << a.command << "\" produced no output yet.";
         else
@@ -711,8 +735,9 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
                    + std::to_string((elapsed_ms % 1000) / 100) + " s"))
             << "]";
 
-    // E: a prompt nobody can answer.
-    if (r.timed_out || r.exit_code != 0) {
+    // E: a prompt nobody can answer. (Not for a user's move: it was running
+    // fine, and a guess about why it was slow would only mislead.)
+    if ((r.timed_out && !moved_by_user) || r.exit_code != 0) {
         const std::string& raw = r.output;   // the cwd trailer already cut out
         std::size_t end = raw.find_last_not_of(" \t\r\n");
         if (end != std::string::npos) {
@@ -729,7 +754,7 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
         }
     }
     // F: a pipe into tail/head/grep holds everything until EOF.
-    if (r.timed_out && r.output.empty()) {
+    if (r.timed_out && !moved_by_user && r.output.empty()) {
         static const std::regex kPipe(R"(\|\s*(tail|head|grep)\b)");
         if (std::regex_search(a.command, kPipe))
             out << "\n\n[output was buffered by the pipe until EOF; use the tool's "
