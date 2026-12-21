@@ -667,8 +667,13 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
         else
             out << "Output so far:\n\n" << fence(r.output);
         out << "\n\n[still running as background session " << bg->id << " after "
-            << a.timeout << "s \xe2\x80\x94 poll with process_poll id=" << bg->id
-            << " (use wait_ms), stop with process_stop."
+            << a.timeout << "s. Don't start it again: a second copy would race the "
+               "first. "
+            << (observer ? "You will be told when it ends; work on something else "
+                           "meanwhile, or if its result is all you need next, "
+                         : "To get its result, ")
+            << "process_poll id=" << bg->id
+            << " with a large wait_ms. Stop it with process_stop."
             << (bg->log.empty() ? std::string{} : " Full log: " + bg->log) << "]";
     } else if (r.timed_out) {
         // Teach the recovery path: a bare "timed out" invites re-running the

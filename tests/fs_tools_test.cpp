@@ -289,6 +289,50 @@ TEST_CASE("read: every window spelling lands on the same lines") {
     fs::remove_all(root);
 }
 
+TEST_CASE("read and edit misses say where to look next") {
+    auto root = fs::temp_directory_path() / ("mcp_read_hint_" + std::to_string(mcp_getpid()));
+    fs::remove_all(root);
+    fs::create_directories(root / "src" / "utils");
+    HostServices svc;
+    svc.files = std::make_shared<mcp::test::DiskFiles>();
+    svc.state = mcp::test::state_at(root);
+    auto provider = make_provider(svc, ToolsetConfig{}, "local");
+    (void)util::write_file(test_fs(), root / "src" / "utils" / "str.cpp", std::string{"x\n"});
+
+    // The folder is misnamed: name the nearest real one and what is in it.
+    {
+        auto r = call(*provider, "read", mcp::Json{{"path", (root / "src" / "util" / "str.cpp").string()}});
+        CHECK(r.is_error);
+        CHECK(r.text.find("doesn't exist; the nearest one that does is") != std::string::npos);
+        CHECK(r.text.find("utils/") != std::string::npos);
+    }
+    // One huge line (a minified bundle) comes back as an excerpt that says so.
+    {
+        std::string big(200'000, 'q');
+        big += "\nsecond\n";
+        (void)util::write_file(test_fs(), root / "min.js", big);
+        auto r = call(*provider, "read", mcp::Json{{"path", (root / "min.js").string()},
+                                                    {"offset", 1}, {"limit", 2}});
+        REQUIRE(!r.is_error);
+        CHECK(r.text.size() < 6000);
+        CHECK(r.text.find("line cut: 3000 of 200000 bytes shown") != std::string::npos);
+        CHECK(r.text.find("second") != std::string::npos);
+    }
+    // old_text is gone because the edit already landed: say that.
+    {
+        (void)util::write_file(test_fs(), root / "a.txt",
+                               std::string{"int total = compute_total(items, tax_rate);\n"});
+        auto e = obj();
+        e["old_text"] = "int total = compute_total(items);";
+        e["new_text"] = "int total = compute_total(items, tax_rate);";
+        auto args = obj(); args["path"] = (root / "a.txt").string();
+        args["edits"] = mcp::Json::array({e});
+        auto r = call(*provider, "edit", args);
+        CHECK(r.text.find("already") != std::string::npos);
+    }
+    fs::remove_all(root);
+}
+
 TEST_CASE("fs_tools") {
     auto root = fs::temp_directory_path() / ("mcp_fs_test_" + std::to_string(mcp_getpid()));
     fs::create_directories(root);

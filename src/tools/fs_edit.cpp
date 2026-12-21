@@ -812,6 +812,23 @@ int apply_one(std::string& buf, const OneEdit& e,
                     "couldn't reconcile — re-read the file at that line "
                     "and copy the snippet byte-for-byte.", ln);
             }
+            // The edit may have landed already (an earlier call, a retry
+            // after a dropped result): new_text is in the file and old_text
+            // isn't. Say that first; the closest-line window would send the
+            // model hunting for a difference that is its own change.
+            if (hint.empty()) {
+                std::string_view nt = e.new_text;
+                while (!nt.empty() && (nt.front() == '\n' || nt.front() == ' ' || nt.front() == '\t'))
+                    nt.remove_prefix(1);
+                while (!nt.empty() && (nt.back() == '\n' || nt.back() == ' ' || nt.back() == '\t'))
+                    nt.remove_suffix(1);
+                if (nt.size() >= 20)
+                    if (const auto p = buf.find(nt); p != std::string::npos)
+                        hint = std::format(
+                            " new_text is already in the file around line {}, so this "
+                            "edit may already be applied. Read that spot before retrying.",
+                            line_of_offset(buf, p));
+            }
             if (hint.empty())
                 hint = render_did_you_mean(buf, e.old_text, path_str);
             if (hint.empty()) {

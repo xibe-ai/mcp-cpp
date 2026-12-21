@@ -171,6 +171,21 @@ inline void append_line_number(std::string& out, int n) {
     if (len > 0) out.append(buf, static_cast<std::size_t>(len));
 }
 
+// One line of a read, cut when it is longer than any source line a person
+// writes: a minified bundle or a JSON dump is one line of hundreds of KiB,
+// and a read of "line 1" sent all of it, which the host then cut mid-
+// character with no word on what was lost. The excerpt says what it is and
+// how to look inside the rest.
+inline constexpr std::size_t kMaxReadLineBytes = 3000;
+inline void append_capped_line(std::string& out, const char* s, std::size_t n) {
+    if (n <= kMaxReadLineBytes) { out.append(s, n); return; }
+    std::size_t cut = kMaxReadLineBytes;
+    while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;
+    out.append(s, cut);
+    out += std::format("\xe2\x80\xa6 [line cut: {} of {} bytes shown; grep for text "
+                       "inside it]", cut, n);
+}
+
 struct ReadArgs {
     std::string         raw_path;
     std::optional<int>  offset_in;   // NEGATIVE = tail
@@ -345,8 +360,27 @@ ExecResult run_read(const Call& call, const ReadArgs& a) {
     if (!call.fs().stat(p).exists) {
         // Same name somewhere else in the parent, or a different case/extension.
         std::string near;
-        const auto parent = p.parent_path();
-        const auto want = p.filename().string();
+        auto parent = p.parent_path();
+        auto want = p.filename().string();
+        auto want_stem = p.stem();
+        // The folder itself is missing (src/util/x.cpp when it's src/utils/):
+        // look in the nearest folder that exists, for the first missing part.
+        // Saves the list_dir round trip a bare "not found" costs.
+        std::string missing_dir;
+        if (!parent.empty() && !call.fs().stat(parent).directory) {
+            fs::path first_missing = parent;
+            fs::path up = parent.parent_path();
+            for (int guard = 0; !up.empty() && guard < 64 && !call.fs().stat(up).directory; ++guard) {
+                first_missing = up;
+                up = up.parent_path();
+            }
+            if (!up.empty() && call.fs().stat(up).directory) {
+                missing_dir = first_missing.string();
+                parent = up;
+                want = first_missing.filename().string();
+                want_stem = first_missing.filename();
+            }
+        }
         auto lower = [](std::string s) {
             for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             return s;
@@ -356,16 +390,23 @@ ExecResult run_read(const Call& call, const ReadArgs& a) {
             for (const auto& e : call.fs().list(parent, ec)) {
                 const auto name = e.path.filename().string();
                 const bool close = lower(name) == lower(want)
-                    || e.path.stem() == p.stem()
-                    || (want.size() >= 4 && lower(name).find(lower(p.stem().string())) != std::string::npos);
+                    || e.path.stem() == want_stem
+                    || (want.size() >= 4 && lower(name).find(lower(want_stem.string())) != std::string::npos)
+                    || (e.path.stem().string().size() >= 4 && lower(want).find(lower(e.path.stem().string())) != std::string::npos);
                 if (!close) continue;
-                near += (shown++ ? ", " : "") + name;
+                near += (shown++ ? ", " : "") + name + (e.directory ? "/" : "");
                 if (shown == 5) break;
             }
         }
-        return std::unexpected(ToolError::not_found("file not found: " + a.path->string()
-            + (near.empty() ? std::string{". Run `list_dir` on the parent directory or `glob` by name to verify."}
-                            : ". Similar names in " + parent.string() + ": " + near + ".")));
+        std::string msg = "file not found: " + a.path->string();
+        if (!missing_dir.empty())
+            msg += ". The folder " + missing_dir + " doesn't exist; the nearest one that does is "
+                 + parent.string();
+        msg += near.empty()
+            ? std::string{". Run `list_dir` on "} + (missing_dir.empty() ? "the parent directory" : "it")
+                  + " or `glob` by name to verify."
+            : ". Similar names in " + parent.string() + ": " + near + ".";
+        return std::unexpected(ToolError::not_found(std::move(msg)));
     }
     if (call.fs().stat(p).directory) {
         // A directory: show what's in it rather than fail.
@@ -700,7 +741,7 @@ ExecResult run_read(const Call& call, const ReadArgs& a) {
                 size_t end = i;
                 if (end > line_start && content[end - 1] == '\r') --end;
                 append_line_number(out, n);
-                out.append(content.data() + line_start, end - line_start);
+                append_capped_line(out, content.data() + line_start, end - line_start);
                 out.push_back('\n');
                 ++shown;
             }
@@ -752,7 +793,7 @@ ExecResult run_read(const Call& call, const ReadArgs& a) {
             size_t end = N;
             if (end > line_start && content[end - 1] == '\r') --end;
             append_line_number(out, n);
-            out.append(content.data() + line_start, end - line_start);
+            append_capped_line(out, content.data() + line_start, end - line_start);
             out.push_back('\n');
             ++shown;
         }
