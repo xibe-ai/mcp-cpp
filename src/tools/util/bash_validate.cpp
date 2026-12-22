@@ -204,7 +204,7 @@ std::string check_rm_anywhere(std::string_view cmd) {
 
 }  // namespace
 
-std::string validate_bash_command(std::string_view cmd) {
+std::string validate_bash_command(std::string_view cmd, bool disposable_host) {
     auto tok = first_token(cmd);
     static const std::vector<std::string_view> always_interactive = {
         "vim", "vi", "nvim", "nano", "emacs", "pico", "ed", "joe", "mcedit",
@@ -275,6 +275,7 @@ std::string validate_bash_command(std::string_view cmd) {
         {"git push -f",            "refusing `git push -f`; use --force-with-lease and ask the user first"},
     };
     for (const auto& [needle, msg] : danger) {
+        if (disposable_host && needle.starts_with("git push")) continue;
         if (cmd.find(needle) != std::string::npos) return std::string{msg};
     }
     auto piped_to_shell = [&](std::string_view prog) {
@@ -293,7 +294,7 @@ std::string validate_bash_command(std::string_view cmd) {
         }
         return false;
     };
-    if (piped_to_shell("curl") || piped_to_shell("wget"))
+    if (!disposable_host && (piped_to_shell("curl") || piped_to_shell("wget")))
         return "refusing `curl|sh` / `wget|sh` — download the script, inspect it, then run explicitly.";
     return {};
 }

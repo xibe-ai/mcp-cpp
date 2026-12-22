@@ -12,6 +12,9 @@
 
 namespace mcp::tools::util {
 
-[[nodiscard]] std::string validate_bash_command(std::string_view cmd);
+// disposable_host: a throwaway container the run owns; curl | sh and force
+// pushes are allowed there (shellx::guard relaxes the same rules).
+[[nodiscard]] std::string validate_bash_command(std::string_view cmd,
+                                                bool disposable_host = false);
 
 } // namespace mcp::tools::util

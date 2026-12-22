@@ -169,10 +169,10 @@ std::expected<BashArgs, ToolError> check_bash_args(BashArgs a, const util::Bound
     // not parse cleanly, ALSO run the legacy text validator — fail closed.
     {
         const auto script = util::shellx::analyze(cmd);
-        if (auto r = util::shellx::guard(script))
+        if (auto r = util::shellx::guard(script, b.disposable_host))
             return std::unexpected(ToolError::invalid_args(std::move(r->message)));
         if (!script.clean || script.truncated)
-            if (auto why = util::validate_bash_command(cmd); !why.empty())
+            if (auto why = util::validate_bash_command(cmd, b.disposable_host); !why.empty())
                 return std::unexpected(ToolError::invalid_args(std::move(why)));
     }
     if (cmd.empty())

@@ -156,6 +156,13 @@ struct Refusal {
 };
 
 // First refusal found, or nullopt. Judges EVERY command in the script.
-[[nodiscard]] std::optional<Refusal> guard(const Script& s);
+//
+// On a disposable host (a throwaway container the run owns) there is no
+// user's machine or remote to protect, so the rules that only guard those
+// (curl|sh installers, force pushes) stand down. The rules that would end
+// the run itself (wiping /, home or the working directory, disks, fork
+// bombs, power) or hang it (interactive programs) still refuse.
+[[nodiscard]] std::optional<Refusal> guard(const Script& s, bool disposable_host = false);
+[[nodiscard]] bool relaxed_on_disposable_host(Refusal::Rule r) noexcept;
 
 } // namespace mcp::tools::util::shellx

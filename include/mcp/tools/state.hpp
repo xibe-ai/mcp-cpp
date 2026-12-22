@@ -133,6 +133,9 @@ struct ToolState {
     // Basename globs the file tools refuse to read (".env", "*.pem"), like
     // zed's private_files. The host fills it; empty refuses nothing.
     std::vector<std::string> private_names;
+    // The run owns a throwaway container (the host decides): the shell guard
+    // drops the rules that only protect a user's machine (curl|sh, force push).
+    bool disposable_host = false;
 
     // `read`'s memory, keyed (reader, canonical path).
     std::map<std::pair<std::string, std::string>, state::ReadSeen> reads;

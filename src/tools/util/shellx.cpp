@@ -1334,14 +1334,21 @@ bool is_fork_bomb(std::string_view src) {
 
 } // namespace
 
-std::optional<Refusal> guard(const Script& s) {
+bool relaxed_on_disposable_host(Rule r) noexcept {
+    return r == Rule::CurlPipeShell || r == Rule::ForcePush;
+}
+
+std::optional<Refusal> guard(const Script& s, bool disposable_host) {
     if (is_fork_bomb(s.source))
         return Refusal{Rule::ForkBomb, "fork-bomb pattern refused", 0,
                        static_cast<std::uint32_t>(s.source.size())};
+    auto keep = [&](const std::optional<Refusal>& r) {
+        return r && !(disposable_host && relaxed_on_disposable_host(r->rule));
+    };
     for (const auto& c : s.commands)
         for (auto rule : kRules)
-            if (auto r = rule(c)) return r;
-    if (auto r = rule_pipe_to_shell(s)) return r;
+            if (auto r = rule(c); keep(r)) return r;
+    if (auto r = rule_pipe_to_shell(s); keep(r)) return r;
     return std::nullopt;
 }
 

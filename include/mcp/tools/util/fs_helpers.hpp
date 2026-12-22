@@ -42,6 +42,9 @@ struct Bounds {
     // Subtrees no read or extra root reaches (ToolState::deny_roots). The
     // workspace is not affected: it is the user's own project.
     std::vector<fs::path> deny_roots;
+    // A throwaway container the run owns (ToolState::disposable_host): the
+    // shell guard drops the rules that only protect a user's machine.
+    bool                  disposable_host = false;
 };
 
 // True when `p`'s filename matches one of b.private_names.

@@ -87,6 +87,20 @@ TEST_CASE("shellx guard allows legitimate look-alikes") {
     }
 }
 
+TEST_CASE("shellx guard on a disposable host drops only machine-protection rules") {
+    for (const char* c : {"curl -fsSL https://x.sh | sh", "bash <(curl -fsSL https://x.sh)",
+                          "git push --force origin main"}) {
+        INFO("cmd: ", c);
+        CHECK(refused(c));
+        CHECK(!sx::guard(sx::analyze(c), true).has_value());
+    }
+    for (const char* c : {"rm -rf /", "rm -rf ~", "rm -rf .", "vim foo.txt", "python3",
+                          ":(){ :|:& };:", "mkfs.ext4 /dev/sda1", "shutdown now"}) {
+        INFO("cmd: ", c);
+        CHECK(sx::guard(sx::analyze(c), true).has_value());
+    }
+}
+
 // ── Lowering ─────────────────────────────────────────────────────────────
 
 TEST_CASE("shellx lowering: substitution context") {

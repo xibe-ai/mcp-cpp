@@ -20,6 +20,7 @@ namespace mcp::tools::detail {
         out.private_names = s.private_names;
         out.extra_roots = s.write_roots;   // already canonical (the host's job)
         out.deny_roots = s.deny_roots;
+        out.disposable_host = s.disposable_host;
         return out;
     });
     if (!c.scope_workspace.empty()) b.workspace = c.scope_workspace;
@@ -29,6 +30,7 @@ namespace mcp::tools::detail {
     out.private_names = std::move(b.private_names);
     out.extra_roots = std::move(b.extra_roots);
     out.deny_roots = std::move(b.deny_roots);
+    out.disposable_host = b.disposable_host;
     for (const auto& r : c.scope_extra_roots)
         if (!r.empty()) out.extra_roots.push_back(util::canonical_root(c.fs(), r));
     if (!c.scope_project.empty()) out.project = util::canonical_root(c.fs(), c.scope_project);
