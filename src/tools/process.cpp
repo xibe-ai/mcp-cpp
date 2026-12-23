@@ -68,14 +68,25 @@ Entry take_entry(const Call& call, const std::string& id) {
     });
 }
 
-// " (live sessions: …)" for recovery hints.
+// " (running: proc-2; ended: proc-1)" for recovery hints. An ended session
+// stays pollable until it is reaped, but it is not a live one.
 std::string live_session_hint(const Call& call) {
-    return call.with([](ToolState& s) {
-        if (s.procs.empty()) return std::string{" (no live sessions)"};
-        std::string out = " (live sessions:";
-        for (const auto& [id, _] : s.procs) out += " " + id;
-        return out + ")";
+    const auto entries = call.with([](ToolState& s) {
+        std::vector<Entry> all;
+        all.reserve(s.procs.size());
+        for (const auto& [_, e] : s.procs) all.push_back(e);
+        return all;
     });
+    std::string running, ended;
+    // A zero-wait, zero-byte read only asks "are you done?".
+    for (const auto& e : entries)
+        (e->session->read(std::chrono::milliseconds{0}, 0).running ? running : ended) += " " + e->id;
+    if (running.empty() && ended.empty()) return " (no live sessions)";
+    std::string out = " (";
+    if (!running.empty()) out += "running:" + running;
+    if (!running.empty() && !ended.empty()) out += "; ";
+    if (!ended.empty()) out += "ended:" + ended;
+    return out + ")";
 }
 
 // Read for up to `wait`, in slices so a cancelled call stops waiting.
@@ -149,7 +160,7 @@ void register_proc(const Call& call, const StartedProc& p, const std::string& co
         e->log     = p.log;
         s.procs.emplace(p.id, std::move(e));
     });
-    if (observer) observer->adopted(p.id, command);
+    if (observer) observer->adopted(p.id, command, p.log);
 }
 
 void unregister_proc(const Call& call, const std::string& id) {

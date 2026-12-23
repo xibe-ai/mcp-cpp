@@ -555,7 +555,10 @@ struct JobObserver {
     virtual ~JobObserver() = default;
     [[nodiscard]] virtual std::function<void(JobEnd)> watch(const Call& call,
                                                            const std::string& id) = 0;
-    virtual void adopted(const std::string& id, const std::string& command) = 0;
+    /// `log`: the session's full-output file (Session::log_path), so a host
+    /// can show the job without taking output the model has not read. May be empty.
+    virtual void adopted(const std::string& id, const std::string& command,
+                         const std::string& log) = 0;
     virtual void forget(const std::string& id) = 0;
 };
 

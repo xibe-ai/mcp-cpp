@@ -454,8 +454,9 @@ int main() {
                 std::lock_guard lk(m); log.push_back("watch " + id);
                 return [](JobEnd) {};
             }
-            void adopted(const std::string& id, const std::string&) override {
-                std::lock_guard lk(m); log.push_back("adopt " + id);
+            void adopted(const std::string& id, const std::string&, const std::string& path) override {
+                std::lock_guard lk(m);
+                log.push_back("adopt " + id); log.push_back("log " + path);
             }
             void forget(const std::string& id) override {
                 std::lock_guard lk(m); log.push_back("forget " + id);
@@ -485,6 +486,12 @@ int main() {
         CHECK(obs->has("watch " + id));
         CHECK(obs->has("adopt " + id));
         CHECK(contains(r.text, "told automatically"));
+        // An unknown id names what is running, and only that as running (the
+        // cases above left ended sessions in the shared state).
+        mcp::Json q = mcp::Json::object(); q["id"] = "proc-999";
+        const auto miss = call(*p2, "process_poll", q);
+        CHECK(contains(miss.text, ("(running: " + id + ")").c_str())
+              || contains(miss.text, ("(running: " + id + "; ended:").c_str()));
         mcp::Json s = mcp::Json::object(); s["id"] = id;
         (void)call(*p2, "process_stop", s);
         CHECK(obs->has("forget " + id));
