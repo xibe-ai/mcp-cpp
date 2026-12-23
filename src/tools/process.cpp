@@ -89,6 +89,21 @@ std::string live_session_hint(const Call& call) {
     return out + ")";
 }
 
+// The shell tool prints the directory a command ended in as its last line
+// (kCwdTrailer, cut back out of a foreground reply). A command it left
+// running prints that line into its session: ours, not the program's.
+void drop_cwd_trailer(std::string& s) {
+    for (auto at = s.rfind(kCwdTrailer); at != std::string::npos;
+         at = at == 0 ? std::string::npos : s.rfind(kCwdTrailer, at - 1)) {
+        if (at > 0 && s[at - 1] != '\n') continue;   // mid-line: the program's
+        const auto end = s.find('\n', at);
+        // printf put a newline in front of it, to start a fresh line.
+        const auto from = at > 0 ? at - 1 : at;
+        s.erase(from, end == std::string::npos ? std::string::npos : end - from);
+        at = from;
+    }
+}
+
 // Read for up to `wait`, in slices so a cancelled call stops waiting.
 //   * stops on the end of the program;
 //   * with `until_end`, keeps reading until then (stop, settle window);
@@ -119,6 +134,8 @@ Session::Read read_for(const Call& call, Session& s, std::chrono::milliseconds w
         acc.dropped += acc.output.size() - max;
         acc.output.erase(0, acc.output.size() - max);
     }
+    // Also while it runs: the line comes just before the exit.
+    drop_cwd_trailer(acc.output);
     return acc;
 }
 
@@ -137,7 +154,11 @@ start_logged(const Call& call, CallExec& exec, ExecRequest req, JobObserver* obs
     // The id is minted first so the host's end report can name it.
     const std::string id =
         call.with([](ToolState& s) { return "proc-" + std::to_string(s.next_proc++); });
-    if (observer) req.on_end = observer->watch(call, id);
+    if (observer)
+        req.on_end = [report = observer->watch(call, id)](JobEnd e) {
+            drop_cwd_trailer(e.tail);
+            if (report) report(std::move(e));
+        };
     auto started = exec.start(req);
     if (!started) {
         if (observer) observer->forget(id);

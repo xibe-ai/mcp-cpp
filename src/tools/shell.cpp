@@ -434,7 +434,7 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
     {
         std::random_device rd;
         char buf[40];
-        std::snprintf(buf, sizeof buf, "__mcp_cwd_%08x%08x=", rd(), rd());
+        std::snprintf(buf, sizeof buf, "%s%08x%08x=", detail::kCwdTrailer, rd(), rd());
         cwd_mark = buf;
         // printf, not echo: a dir name starting with '-' or holding '\' must
         // come back verbatim. >&2 so a command's own `>file` can't swallow

@@ -145,6 +145,8 @@ int main() {
         for (int i = 0; i < 10 && !(done && exit0); ++i) {
             auto q = procs("process_poll", {{"id", id}, {"wait_ms", 1000}});
             if (has(q.text, "done")) done = true;
+            // The tool's own note of the directory isn't the program's output.
+            CHECK(!has(q.text, "__mcp_cwd_"));
             if (has(q.text, "exit 0") || has(q.text, "code 0") || has(q.text, "exited (0)")) exit0 = true;
             if (has(q.text, "exited") && done) exit0 = exit0 || !has(q.text, "exit 1");
         }

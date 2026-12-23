@@ -132,6 +132,10 @@ void register_shell_tools(Shells&, const std::shared_ptr<Exec>&,
 void register_process_tools(Shells&, const std::shared_ptr<Exec>&,
                             const std::shared_ptr<JobObserver>& = nullptr);  // process_start/poll/stop
 
+// Starts the line the shell tool prints last: a nonce, '=', the directory
+// the command ended in. Never the program's output, so nobody shows it.
+inline constexpr char kCwdTrailer[] = "__mcp_cwd_";
+
 // A process session with a full-output log (process.cpp). Shared by
 // process_start and shell's soft timeout.
 struct StartedProc {
