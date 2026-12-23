@@ -71,6 +71,17 @@ TEST_CASE("cr overwrite semantics") {
 }
 
 TEST_CASE("backspace and c0") {
+    // The fast path reads eight bytes at a time: every byte value, at every
+    // position in a word, must be judged as it is alone.
+    for (int b = 0; b < 256; ++b) {
+        const char c = static_cast<char>(b);
+        const bool plain = (b >= 0x20 && b != 0x7f) || c == '\t' || c == '\n';
+        for (std::size_t at = 0; at < 16; ++at) {
+            std::string s = "\t\nabc \xc3\xa9~\t\nxyz\xff\x80";
+            s.insert(at, 1, c);
+            CHECK((strip_terminal_controls(s) == s) == plain, "byte judged alone");
+        }
+    }
     CHECK(strip_terminal_controls("abcd\b\bXY") == "abXY",
           "backspace erases previous chars");
     CHECK(strip_terminal_controls("caf\xc3\xa9\bX") == "cafX",

@@ -471,7 +471,7 @@ struct Session {
         /// reports it again (it doesn't move).
         std::optional<ExecOutcome> outcome;
         /// How long it has been (or was) running, by the host's clock.
-        std::chrono::seconds uptime{0};
+        std::chrono::milliseconds uptime{0};
     };
 
     /// Wait up to `wait` for new output or the end, then take what is new.

@@ -90,7 +90,7 @@ public:
         r.running = !exited_;
         r.eof     = eof_;
         if (exited_) r.outcome = outcome_;
-        r.uptime  = std::chrono::duration_cast<std::chrono::seconds>(
+        r.uptime  = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - started_);
         return r;
     }

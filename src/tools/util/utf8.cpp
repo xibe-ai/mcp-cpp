@@ -145,6 +145,22 @@ std::string strip_terminal_controls(std::string_view in) {
     };
     {
         std::size_t k = 0;
+        // Eight bytes at a time, like is_valid_utf8 above: this runs over
+        // every byte a command prints. Each term sets the top bit of exactly
+        // the bytes it names (no carries cross bytes), and newlines and tabs
+        // don't end the fast path.
+        constexpr std::uint64_t kLow7 = 0x7f7f7f7f7f7f7f7full, kTop = ~kLow7;
+        constexpr std::uint64_t kOnes = kTop >> 7;
+        for (; k + 8 <= in.size(); k += 8) {
+            std::uint64_t w;
+            std::memcpy(&w, in.data() + k, 8);
+            const auto is = [w](std::uint64_t byte) {
+                const auto x = w ^ (byte * kOnes);
+                return ~(((x & kLow7) + kLow7) | x);
+            };
+            const auto below_space = ~(((w & kLow7) + 0x60 * kOnes) | w);
+            if (((below_space & ~is('\t') & ~is('\n')) | is(0x7f)) & kTop) break;
+        }
         while (k < in.size() && is_plain(static_cast<unsigned char>(in[k]))) ++k;
         if (k == in.size()) return std::string{in};
     }

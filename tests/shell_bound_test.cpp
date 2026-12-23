@@ -190,6 +190,49 @@ int main() {
         auto q = run({{"command", "echo 'Proceed? [y/N]'; exit 1"}});
         CHECK(!has(q.text, "__mcp_cwd_"));
     }
+    // ── output past the cap: the real end, the cwd and an honest total ─────
+    {
+        auto r = run({{"command", "seq 1 2000000; cd '" + (root / "sub").string()
+                                   + "'; echo 'fatal: the end'"},
+                      {"cd", root.string()}, {"timeout", 60}});
+        CHECK(has(r.text, "1\n2\n3\n"));
+        CHECK(has(r.text, "1999999\n2000000\nfatal: the end"));
+        CHECK(has(r.text, "Output too large (145"));   // 14.9 MB printed, not the 8 kept
+        CHECK(has(r.text, "Full output saved to: /tmp/mcp-test-proc-"));
+        CHECK(has(r.text, "Errors found"));
+        CHECK(has(r.text, "[cwd is now "));
+        CHECK(!has(r.text, "__mcp_cwd_"));
+        run({{"command", "cd .."}});
+    }
+    // ── error digest: every marker, wherever it sits in its line ────────
+    {
+        // The digest's own section, not the output that repeats the lines.
+        auto digest = [&](const std::string& script) {
+            auto r = run({{"command", script + "\nexit 1"}});
+            const auto from = r.text.find("Key error line");
+            if (from == std::string::npos) return std::string{};
+            const auto to = r.text.find("```", from);
+            return r.text.substr(from, to - from);
+        };
+        for (const char* m : {"error:", "Error:", "ERROR:", "error[", "FAILED", "FAIL:",
+                              "panicked", "Traceback", "Exception", "fatal:", "fatal error",
+                              "undefined reference", "assertion failed", "SIGSEGV",
+                              "cannot find", "No such file", "Permission denied",
+                              "command not found"}) {
+            for (const char* pad : {"", "x", "ab ", "/a.c:3: ", "eeeerror FAI "}) {
+                const std::string line = std::string{pad} + m;
+                CHECK(has(digest("echo clean; echo '  " + line + " tail'; echo after"),
+                          (line + " tail\n").c_str()));
+                CHECK(has(digest("printf '%s' '" + line + "'"), line.c_str()));
+            }
+        }
+        const auto two = digest("echo 'error: a'; echo 'error: b'; echo 'error: a'; echo fine");
+        CHECK(has(two, "error: a\n"));
+        CHECK(has(two, "error: b\n"));
+        CHECK(two.find("error: a") == two.rfind("error: a"));   // once
+        CHECK(!has(two, "fine"));
+        CHECK(digest("echo 'terror FAIL Fatal errors'").empty());
+    }
     // ── prompt hint ─────────────────────────────────────────────────────
     {
         auto r = run({{"command", "echo 'Proceed? [y/N]'; exit 1"}});

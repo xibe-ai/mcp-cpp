@@ -119,8 +119,9 @@ start_logged(const Call& call, CallExec& exec, ExecRequest req, JobObserver* obs
     // the one thread that sees every byte, so it can write them all without
     // racing a reader, and this library stays free of threads and file IO
     // (docs/PROTOCOL_LIBRARIES.md R1/R5). The window read() serves stays
-    // bounded at kRollingBytes; nothing that scrolls out of it is lost.
-    req.max_output_bytes = kRollingBytes;
+    // bounded (kRollingBytes unless the caller asks for more); nothing that
+    // scrolls out of it is lost.
+    if (!req.max_output_bytes) req.max_output_bytes = kRollingBytes;
     req.keep_full_log    = true;
     // The id is minted first so the host's end report can name it.
     const std::string id =
@@ -318,7 +319,7 @@ ExecResult run_poll(const Call& call, const PollArgs& args, CallExec&, JobObserv
 
     std::string text = args.id;
     if (r.running) {
-        text += " running (" + std::to_string(r.uptime.count()) + "s)";
+        text += " running (" + std::to_string(std::chrono::duration_cast<std::chrono::seconds>(r.uptime).count()) + "s)";
     } else {
         // The model sees the exit here; an end report would only repeat it.
         if (observer) observer->forget(args.id);

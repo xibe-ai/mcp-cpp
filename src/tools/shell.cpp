@@ -18,9 +18,11 @@
 #include <mcp/tools/util/utf8.hpp>
 #include "call_state.hpp"
 #include "util/child_env.hpp"
-#include <regex>
 
+#include <regex>
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <random>   // the per-call cwd marker nonce
 #include <expected>
@@ -319,25 +321,51 @@ std::vector<std::string> extract_error_lines(std::string_view output,
         "undefined reference", "assertion failed", "SIGSEGV", "cannot find",
         "No such file", "Permission denied", "command not found",
     };
-    std::vector<std::string> out;
-    std::size_t pos = 0;
-    while (pos < output.size() && out.size() < max_lines) {
-        std::size_t eol = output.find('\n', pos);
-        if (eol == std::string_view::npos) eol = output.size();
-        std::string_view line{output.data() + pos, eol - pos};
-        for (auto m : kMarkers) {
-            if (line.find(m) != std::string_view::npos) {
-                // Trim to keep the digest tight; skip if we already have it.
-                std::string_view t = line;
-                while (!t.empty() && (t.front() == ' ' || t.front() == '\t'))
-                    t.remove_prefix(1);
-                if (!t.empty()
-                    && std::find(out.begin(), out.end(), std::string{t}) == out.end())
-                    out.emplace_back(t);
-                break;
+    // One pass for all the markers (Wu-Manber): look at the last two bytes of
+    // a window as long as the shortest marker, and jump ahead by how far they
+    // are from any marker's prefix. A find() per marker per line made this
+    // most of the cost of a command that prints megabytes.
+    static constexpr std::size_t kWindow = [] {
+        std::size_t n = std::string_view::npos;
+        for (auto m : kMarkers) n = std::min(n, m.size());
+        return n;
+    }();
+    constexpr auto slot = [](char a, char b) {
+        return (static_cast<unsigned char>(a) * 33u + static_cast<unsigned char>(b)) & 1023u;
+    };
+    static constexpr auto kSkip = [slot] {
+        std::array<std::uint8_t, 1024> t{};
+        t.fill(static_cast<std::uint8_t>(kWindow - 1));
+        for (auto m : kMarkers)
+            for (std::size_t i = 1; i < kWindow; ++i) {
+                auto& s = t[slot(m[i - 1], m[i])];
+                s = std::min(s, static_cast<std::uint8_t>(kWindow - 1 - i));
             }
+        return t;
+    }();
+
+    std::vector<std::string> out;
+    std::size_t last = kWindow - 1;   // the window's last byte
+    while (last < output.size() && out.size() < max_lines) {
+        if (const auto skip = kSkip[slot(output[last - 1], output[last])]) {
+            last += skip;
+            continue;
         }
-        pos = eol + 1;
+        const std::size_t at = last - (kWindow - 1);
+        const std::string_view here = output.substr(at);
+        if (std::none_of(std::begin(kMarkers), std::end(kMarkers),
+                         [&](std::string_view m) { return here.starts_with(m); })) {
+            ++last;
+            continue;
+        }
+        const std::size_t nl  = at == 0 ? std::string_view::npos : output.rfind('\n', at - 1);
+        const std::size_t bol = nl == std::string_view::npos ? 0 : nl + 1;
+        const std::size_t eol = std::min(output.find('\n', at), output.size());
+        // Trim to keep the digest tight; skip if we already have it.
+        std::string_view t = output.substr(bol, eol - bol);
+        while (t.front() == ' ' || t.front() == '\t') t.remove_prefix(1);
+        if (std::find(out.begin(), out.end(), t) == out.end()) out.emplace_back(t);
+        last = eol + kWindow;
     }
     return out;
 }
@@ -446,11 +474,20 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
     std::optional<StartedProc> bg;   // set: still running, now a session
     bool moved_by_user = false;      // bg because the user asked, not the clock
     bool ran = false;
+    // Output past the cap: `res.output` keeps the unbroken start, `newest`
+    // the unbroken end, `lost` counts what is in neither. The end is where a
+    // build says why it failed (and where our cwd trailer is), so it must be
+    // the real one. The host's log has every byte.
+    constexpr std::size_t kHeadCap = kCaptureCap / 2, kTailCap = kCaptureCap - kHeadCap;
+    std::string newest, full_log;
+    std::size_t lost = 0;
     if (!a.kill_on_timeout) {
         ExecRequest sreq = ereq;
         sreq.budgets = {};   // we keep the clocks; the session must outlive them
+        sreq.max_output_bytes = kTailCap;   // room for a fast writer between two reads
         if (auto st = start_logged(exec.call(), exec, std::move(sreq), observer)) {
             ran = true;
+            full_log = st->log;
             // No clock of our own (R4): the session reports its age by the
             // HOST's clock (Read::uptime), and idleness is counted in empty
             // 100 ms polls. Both budgets are the timeout in this mode.
@@ -459,33 +496,58 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
             const long idle_ticks_max = static_cast<long>(budget / kTick);
             long idle_ticks = 0;
             int  after_exit = 0;   // polls since the exit was seen
+            // The preview re-cleans everything printed so far, so it goes out
+            // at most every kTick: per read it was quadratic in the output,
+            // and slow enough that a fast writer outran the rolling window.
+            std::chrono::milliseconds shown_at{-1};
+            bool unshown = false;
+            bool head_full = false;
             for (;;) {
                 auto rd = st->session->read(kTick, kCaptureCap);
+                if (rd.dropped) {   // a gap before this chunk: `newest` starts over
+                    head_full = true;
+                    lost += rd.dropped + newest.size();
+                    newest.clear();
+                }
                 if (!rd.output.empty()) {
                     idle_ticks = 0;
-                    const std::size_t room = kCaptureCap - std::min(kCaptureCap, res.output.size());
-                    if (rd.output.size() > room) { rd.output.resize(room); res.truncated = true; }
-                    res.output += rd.output;
-                    if (exec.call().progress) {
-                        // progress takes the WHOLE output so far (each call
-                        // replaces the card), not the newest chunk: handing
-                        // it only the chunk made the card show one line at a
-                        // time and an ACP client see a single update. The cwd
-                        // trailer is ours, not the command's: keep it off.
-                        std::string shown = util::strip_terminal_controls(res.output);
-                        if (!cwd_mark.empty())
-                            if (auto at = shown.find(cwd_mark); at != std::string::npos) {
-                                auto end = shown.find('\n', at);
-                                auto start = (at > 0 && shown[at - 1] == '\n') ? at - 1 : at;
-                                shown.erase(start, end == std::string::npos ? std::string::npos : end + 1 - start);
-                            }
-                        if (!shown.empty()) exec.call().progress(shown);
+                    std::string_view chunk = rd.output;
+                    if (!head_full) {
+                        const auto n = std::min(kHeadCap - res.output.size(), chunk.size());
+                        res.output += chunk.substr(0, n);
+                        chunk.remove_prefix(n);
+                        head_full = res.output.size() == kHeadCap;
                     }
+                    newest += chunk;
+                    if (newest.size() > 2 * kTailCap) {
+                        lost += newest.size() - kTailCap;
+                        newest.erase(0, newest.size() - kTailCap);
+                    }
+                    unshown = true;
                 } else {
                     ++idle_ticks;
                 }
-                if (rd.dropped) res.truncated = true;
-                res.elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(rd.uptime);
+                const auto up = rd.uptime;
+                if (unshown && exec.call().progress
+                    && (shown_at.count() < 0 || up - shown_at >= kTick || rd.output.empty())) {
+                    unshown = false;
+                    shown_at = up;
+                    // progress takes the WHOLE output so far (each call
+                    // replaces the card), not the newest chunk: handing
+                    // it only the chunk made the card show one line at a
+                    // time and an ACP client see a single update. The cwd
+                    // trailer is ours, not the command's: keep it off.
+                    std::string shown = util::strip_terminal_controls(
+                        newest.empty() ? res.output : newest);
+                    if (!cwd_mark.empty())
+                        if (auto at = shown.find(cwd_mark); at != std::string::npos) {
+                            auto end = shown.find('\n', at);
+                            auto start = (at > 0 && shown[at - 1] == '\n') ? at - 1 : at;
+                            shown.erase(start, end == std::string::npos ? std::string::npos : end + 1 - start);
+                        }
+                    if (!shown.empty()) exec.call().progress(shown);
+                }
+                res.elapsed = up;
                 if (rd.outcome) {
                     // A background grandchild may hold the pipe open: give
                     // it a moment (3 polls), then report the exit without EOF.
@@ -518,6 +580,20 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
             }
             if (bg) register_proc(exec.call(), *bg, a.command, observer);
             else if (observer) observer->forget(st->id);   // ended in this call
+            if (newest.size() > kTailCap) {
+                lost += newest.size() - kTailCap;
+                newest.erase(0, newest.size() - kTailCap);
+            }
+            if (lost > 0) {
+                // Resume at a line start, and say what is missing.
+                if (const auto nl = newest.find('\n'); nl != std::string::npos && nl < 4096) {
+                    lost += nl + 1;
+                    newest.erase(0, nl + 1);
+                }
+                res.output += "\n[... " + std::to_string(lost) + " bytes not shown"
+                            + (full_log.empty() ? "" : "; full log: " + full_log) + " ...]\n";
+            }
+            res.output += newest;
         }
     }
     if (!ran) res = exec.run(ereq);
@@ -572,8 +648,10 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
     std::string spill_path;
     std::size_t spill_total = 0;
     if (r.output.size() > kModelPreviewBytes) {
-        spill_total = r.output.size();
-        try {
+        spill_total = r.output.size() + lost;
+        // The host's log is the complete output when ours has a gap.
+        if (lost > 0) spill_path = full_log;
+        if (spill_path.empty()) try {
             auto scratch = exec.call().fs().scratch_dir();
             if (!scratch.empty()) {
                 auto dir = scratch / "shell-output";
