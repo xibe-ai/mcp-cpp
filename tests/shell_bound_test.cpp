@@ -194,7 +194,9 @@ int main() {
     }
     // ── output past the cap: the real end, the cwd and an honest total ─────
     {
-        auto r = run({{"command", "seq 1 2000000; cd '" + (root / "sub").string()
+        // awk, not seq: BSD seq prints 1000000 as 1e+06.
+        auto r = run({{"command", "awk 'BEGIN{for(i=1;i<=2000000;i++)print i}'; cd '"
+                                   + (root / "sub").string()
                                    + "'; echo 'fatal: the end'"},
                       {"cd", root.string()}, {"timeout", 60}});
         CHECK(has(r.text, "1\n2\n3\n"));
