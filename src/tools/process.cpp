@@ -78,9 +78,8 @@ std::string live_session_hint(const Call& call) {
         return all;
     });
     std::string running, ended;
-    // A zero-wait, zero-byte read only asks "are you done?".
     for (const auto& e : entries)
-        (e->session->read(std::chrono::milliseconds{0}, 0).running ? running : ended) += " " + e->id;
+        (e->session->running() ? running : ended) += " " + e->id;
     if (running.empty() && ended.empty()) return " (no live sessions)";
     std::string out = " (";
     if (!running.empty()) out += "running:" + running;
@@ -224,8 +223,7 @@ ExecResult run_start(const Call& call, const StartArgs& args, CallExec& exec,
     if (count >= kMaxSessions) {
         std::vector<std::string> ended;
         for (const auto& e : entries) {
-            // A zero-wait, zero-byte read only asks "are you done?".
-            if (!e->session->read(std::chrono::milliseconds{0}, 0).running)
+            if (!e->session->running())
                 ended.push_back(e->id);
         }
         // The removed entries die here, after the state is released, so a
@@ -402,7 +400,9 @@ ExecResult run_stop(const Call& call, const StopArgs& args, CallExec&, JobObserv
             "started before a restart, or stopped/reaped, is gone. Its "
             "output may still be in the log it wrote to."));
     auto& s = *entry->session;
-    const bool was_running = s.read(std::chrono::milliseconds{0}, 0).running;
+    // Asked, not read: what the program printed since the last poll is part
+    // of this reply.
+    const bool was_running = s.running();
     s.stop();
     // Give it the TERM->KILL grace to finish, so the reply carries the exit
     // code and the last output. Bounded: a call never hangs on a stop.

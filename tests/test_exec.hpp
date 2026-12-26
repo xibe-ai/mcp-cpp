@@ -94,6 +94,10 @@ public:
             std::chrono::steady_clock::now() - started_);
         return r;
     }
+    bool running() const override {
+        std::lock_guard lk(mu_);
+        return !exited_;
+    }
     void stop() noexcept override {
         std::lock_guard lk(mu_);
         if (!exited_) ::kill(-pid_, SIGKILL);
@@ -104,7 +108,7 @@ private:
     pid_t pid_;
     int   fd_;
     std::chrono::steady_clock::time_point started_;
-    std::mutex              mu_;
+    mutable std::mutex      mu_;
     std::condition_variable cv_;
     std::string             buf_;
     std::size_t base_ = 0, seen_ = 0;

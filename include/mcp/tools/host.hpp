@@ -479,6 +479,13 @@ struct Session {
     /// that has gone quiet, because quiet is the normal state of a server.
     [[nodiscard]] virtual Read read(std::chrono::milliseconds wait, std::size_t max) = 0;
 
+    /// Has the program not been reaped yet? Takes no output and moves no
+    /// cursor, so asking costs a reader nothing. "Is it done?" used to be
+    /// asked with read(0, 0), which by the rule above hands out everything
+    /// unread and keeps none of it: a status check threw away the output the
+    /// next poll, or the stop's own reply, was about to return.
+    [[nodiscard]] virtual bool running() const = 0;
+
     /// Ask it to stop, then insist. Returns at once. Idempotent.
     virtual void stop() noexcept = 0;
 
